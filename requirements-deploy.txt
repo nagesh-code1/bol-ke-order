@@ -1,0 +1,7 @@
+# Cloud server only (no offline Whisper, no test tools): speech runs on Groq in the cloud.
+fastapi>=0.110
+uvicorn>=0.29
+pydantic>=2.6
+openai>=1.30
+edge-tts>=6.1
+httpx>=0.27

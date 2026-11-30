@@ -78,6 +78,17 @@
   .photo-btn input { position: absolute; width: 1px; height: 1px; opacity: 0; }
   .photo-btn:focus-within { outline: 3px dashed var(--blue); outline-offset: 2px; }
   .opt { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; }
+  .new-order { background: var(--blue-soft); }
+  .new-order select { font-weight: 700; }
+  #no-mic.recording { background: var(--red); }
+  .src { display: inline-block; font-size: .72rem; font-weight: 800; border: 1.5px solid var(--ink); border-radius: 4px;
+         padding: 0 6px; margin-left: 6px; background: #fff; vertical-align: middle; }
+  .pay { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+  .pay input { width: 6.5em; padding: 6px 8px; }
+  .pay button { padding: 6px 10px; font-size: .85rem; }
+  .hist { margin-top: 6px; font-size: .85rem; }
+  .hist .entry { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px dashed var(--ink); }
+  .hist .payment .money { color: var(--green); }
   @media (max-width: 600px) {
     .stock-table td { padding: 10px 3px; }
     .stock-table input { width: 4.4em; padding: 7px 6px; }
@@ -112,6 +123,21 @@
       </select>
     </div>
     <div id="say-out" class="say-out" hidden></div>
+  </section>
+  <section class="card new-order" aria-labelledby="no-title">
+    <b id="no-title">➕ Take an order at the counter or on a phone call</b>
+    <p class="small" style="margin:4px 0 10px">Speak the customer's order yourself, or upload a recording (only with the customer's permission).</p>
+    <div class="row">
+      <select id="no-cust" aria-label="Customer"></select>
+      <select id="no-lang" aria-label="Language spoken">
+        <option value="">Auto language</option><option value="hi">हिन्दी</option><option value="kn">ಕನ್ನಡ</option>
+        <option value="ta">தமிழ்</option><option value="en">English</option>
+      </select>
+      <button class="primary" id="no-mic" type="button">🎙️ Record order</button>
+      <label class="photo-btn" style="padding:8px 12px;margin:0">📁 Upload recording<input type="file" id="no-file"
+        accept="audio/*,.opus,.ogg,.m4a,.mp3,.wav,.webm,.aac" aria-label="Upload a recording of the order"></label>
+    </div>
+    <div id="no-status" class="small" style="margin-top:8px;font-weight:700" aria-live="polite"></div>
   </section>
   <nav class="tabs" role="tablist">
     <button role="tab" data-tab="open" aria-selected="true">New &amp; questions</button>
@@ -173,6 +199,13 @@ function lineFix(order, line, index) {
     </div>`;
 }
 
+const CHANNEL_LABELS = { "app-voice": "📱 App voice", recording: "📁 Recording", "shop-recorded": "🏪 Shop-recorded",
+  tapped: "👆 Photo taps", typed: "⌨️ Typed" };
+function channelLabel(source) {
+  const key = String(source || "").split(":")[0];
+  return CHANNEL_LABELS[key] || "📱 App voice";
+}
+
 function orderCard(order) {
   const slip = order.slip;
   const lines = slip.lines.map((line, i) => `
@@ -198,7 +231,8 @@ function orderCard(order) {
       ${order.reply_audio ? `<audio controls preload="none" src="/api/replies/${esc(order.reply_audio)}"></audio>` : ""}</div>` : "";
   return `<article class="card receipt ${order.status}">
     <div class="receipt-head spread"><div><b>#${order.id} · ${esc(customerName(order.customer_id))}</b>
-      <span class="small"> ${time(order.created_at)}${slip.language ? " · " + esc(slip.language.toUpperCase()) : ""}</span></div>
+      <span class="small"> ${time(order.created_at)}${slip.language ? " · " + esc(slip.language.toUpperCase()) : ""}</span>
+      <span class="src">${esc(channelLabel(order.source))}</span></div>
       <span class="chip ${order.status}">${order.status.replace(/_/g, " ")}</span></div>
     <div class="receipt-body">
     <div class="transcript">🎙️ ${esc(slip.transcript)}</div>
@@ -214,9 +248,61 @@ function orderCard(order) {
 }
 
 function khata() {
-  const rows = state.customers.map((c) => `<tr><td><b>${esc(c.name)}</b><div class="muted small">${esc(c.phone || "")}</div></td>
+  const rows = state.customers.map((c) => `<tr><td><b>${esc(c.name)}</b><div class="muted small">${esc(c.phone || "")}</div>
+        <form class="pay" data-pay="${esc(c.id)}"><input type="number" name="amount" min="1" step="1" placeholder="₹ paid" required aria-label="Amount ${esc(c.name)} paid">
+          <input name="note" maxlength="60" placeholder="Cash / UPI" style="width:7em" aria-label="Payment note">
+          <button class="primary" type="submit">Record payment</button>
+          <button class="ghost" type="button" data-hist="${esc(c.id)}">History</button></form>
+        <div class="hist" id="hist-${esc(c.id)}" hidden></div></td>
       <td class="money ${c.credit_balance > 0 ? "owes" : ""}">${rupees(c.credit_balance)}</td></tr>`).join("");
   return `<div class="card"><table><thead><tr><th>Customer</th><th>Owes the shop</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+async function showHistory(customerId) {
+  const box = document.getElementById("hist-" + customerId);
+  if (!box) return;
+  if (!box.hidden) { box.hidden = true; return; }
+  try {
+    const { entries } = await api(`/api/customers/${encodeURIComponent(customerId)}/ledger`);
+    box.innerHTML = entries.length ? entries.map((e) => `<div class="entry ${e.kind}"><span>${esc(e.note || e.kind)}
+        <span class="muted">· ${esc(e.created_at.replace("T", " ").slice(0, 16))}</span></span>
+        <span class="money">${e.amount < 0 ? "−" : "+"}${rupees(Math.abs(e.amount))}</span></div>`).join("")
+      : `<div class="muted">No khata entries yet.</div>`;
+    box.hidden = false;
+  } catch (e) { showError(e.message); }
+}
+
+// ---- owner takes an order at the counter / on a call ----
+let shopRecorder = null;
+async function sendShopAudio(blob, filename) {
+  const cust = document.getElementById("no-cust").value, lang = document.getElementById("no-lang").value;
+  const status = document.getElementById("no-status");
+  if (!cust) { showError("Pick the customer first"); return; }
+  status.textContent = "Reading the order…";
+  try {
+    await api(`/api/voice-order?customer_id=${encodeURIComponent(cust)}&channel=shop${lang ? "&lang=" + lang : ""}`, {
+      method: "POST", body: blob, headers: { "x-filename": filename.replace(/[^\w.\-]/g, "_").slice(0, 60) } });
+    status.textContent = "✓ Order slip added below";
+    document.querySelector("[data-tab=open]").click();
+  } catch (e) { status.textContent = ""; showError(e.message); }
+  refresh(true);
+}
+async function toggleShopMic() {
+  const btn = document.getElementById("no-mic");
+  if (shopRecorder && shopRecorder.state === "recording") { shopRecorder.stop(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const chunks = [];
+    shopRecorder = new MediaRecorder(stream);
+    shopRecorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    shopRecorder.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      btn.classList.remove("recording"); btn.textContent = "🎙️ Record order";
+      sendShopAudio(new Blob(chunks, { type: shopRecorder.mimeType || "audio/webm" }), "shop-note.webm");
+    };
+    shopRecorder.start();
+    btn.classList.add("recording"); btn.textContent = "■ Stop & read order";
+  } catch (e) { showError("Microphone not available: " + e.message); }
 }
 
 function stockPage() {
@@ -262,6 +348,10 @@ async function refresh(force = false) {
     document.getElementById("t-credit").textContent = rupees(summary.credit_given);
     const hash = JSON.stringify([orders, customers]);
     state.orders = orders; state.customers = customers;
+    const pick = document.getElementById("no-cust");
+    if (pick && !pick.options.length) {
+      pick.innerHTML = customers.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
+    }
     const typing = document.activeElement && document.activeElement.closest("#list input, #list select");
     if (typing && !force) return;  // don't wipe what the owner is typing; redraw on the next tick
     if (force || hash !== state.lastHash) { state.lastHash = hash; render(); }
@@ -282,6 +372,9 @@ document.addEventListener("click", (event) => {
     state.tab = tab.dataset.tab; render(); return;
   }
   if (event.target.closest("#say-summary")) { saySummary(); return; }
+  if (event.target.closest("#no-mic")) { toggleShopMic(); return; }
+  const hist = event.target.closest("button[data-hist]");
+  if (hist) { showHistory(hist.dataset.hist); return; }
   const btn = event.target.closest("button[data-act]");
   if (!btn) return;
   const id = btn.dataset.order, index = Number(btn.dataset.index);
@@ -317,6 +410,14 @@ async function saySummary() {
 }
 
 document.addEventListener("submit", (event) => {
+  const payForm = event.target.closest("form[data-pay]");
+  if (payForm) {
+    event.preventDefault();
+    const data = new FormData(payForm);
+    act(() => api(`/api/customers/${encodeURIComponent(payForm.dataset.pay)}/payment`, { method: "POST",
+      body: JSON.stringify({ amount: Number(data.get("amount")), note: String(data.get("note") || "") }) }));
+    return;
+  }
   const stockForm = event.target.closest("form.stock-add");
   if (stockForm) {
     event.preventDefault();
@@ -349,6 +450,13 @@ document.addEventListener("change", (event) => {
   if (box) {
     act(() => api(`/api/orders/${box.dataset.packOrder}/pack`, { method: "POST",
       body: JSON.stringify({ index: Number(box.dataset.packIndex), done: box.checked }) }));
+  }
+  if (event.target.id === "no-file" && event.target.files && event.target.files[0]) {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (file.size > 20 * 1024 * 1024) { showError("That recording is too big (max 20 MB)."); return; }
+    sendShopAudio(file, file.name || "recording");
+    return;
   }
   const photo = event.target.closest("input[data-photo-item]");
   if (photo && photo.files && photo.files[0]) {

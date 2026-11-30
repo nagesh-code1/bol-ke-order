@@ -62,6 +62,14 @@
               border: var(--border); border-radius: var(--radius); box-shadow: 5px 5px 0 var(--saffron);
               padding: 10px 12px; max-width: 540px; margin: 0 auto; }
   .cart-bar[hidden] { display: none; }
+  .file-btn { display: inline-block; cursor: pointer; font-weight: 800; background: var(--saffron); border: var(--border-thin);
+              border-radius: var(--radius); box-shadow: var(--shadow-sm); padding: 9px 14px; }
+  .file-btn input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .file-btn:focus-within { outline: 3px dashed var(--blue); outline-offset: 3px; }
+  .khata-card .owe { font-family: var(--font-display); font-size: 1.5rem; }
+  .khata-card .owe.due { color: var(--red); }
+  .khata-card .entry { display: flex; justify-content: space-between; padding: 6px 0; border-top: 2px dashed var(--ink); font-size: .9rem; }
+  .khata-card .entry.payment .money { color: var(--green); }
   .cart-bar b { font-family: var(--font-display); }
   .cart-bar button { background: var(--saffron); }
   body.has-cart main { padding-bottom: 96px; }
@@ -104,7 +112,13 @@
     <button id="mic" class="mic" aria-label="Tap to record your order">🎙️</button>
     <div class="hint" id="hint">Tap and speak your order · बोलिए · ಹೇಳಿ · பேசுங்கள்</div>
   </div>
+  <div class="card upload-rec">
+    <b>📁 Already have a voice recording?</b>
+    <p class="small" style="margin:4px 0 10px">Upload a WhatsApp voice note or a call recording. Only use one you made, or one you have permission to share.</p>
+    <label class="file-btn">Choose audio file<input type="file" id="rec-file" accept="audio/*,.opus,.ogg,.m4a,.mp3,.wav,.webm,.aac" aria-label="Upload a voice recording"></label>
+  </div>
   <div class="status" id="status" aria-live="polite"></div>
+  <section class="card khata-card" id="khata-card" hidden aria-live="polite"></section>
   <section id="orders" aria-live="polite"></section>
   <section class="card tap" aria-labelledby="tap-title">
     <h2 id="tap-title">🛒 Or tap to order · फोटो से चुनें</h2>
@@ -142,12 +156,12 @@ const customerId = () => document.getElementById("customer").value;
 const setStatus = (t) => { document.getElementById("status").textContent = t; };
 function showError(message) { const box = document.getElementById("error"); box.textContent = message || ""; box.hidden = !message; }
 
-async function sendAudio(blob) {
+async function sendAudio(blob, channel = "app", filename = "note.webm") {
   setStatus("Sending your voice note… आपका ऑर्डर पढ़ रहे हैं…");
   try {
     const lang = document.getElementById("lang").value;
-    await api(`/api/voice-order?customer_id=${encodeURIComponent(customerId())}${lang ? "&lang=" + lang : ""}`, {
-      method: "POST", body: blob, headers: { "x-filename": "note.webm" } });
+    await api(`/api/voice-order?customer_id=${encodeURIComponent(customerId())}&channel=${channel}${lang ? "&lang=" + lang : ""}`, {
+      method: "POST", body: blob, headers: { "x-filename": filename.replace(/[^\w.\-]/g, "_").slice(0, 60) } });
     setStatus("Order sent to the shop ✓"); showError("");
   } catch (e) { setStatus(""); showError(e.message); }
   loadOrders(true);
@@ -183,6 +197,30 @@ async function sendText(text) {
     setStatus("Order sent to the shop ✓"); document.getElementById("typed").value = ""; showError("");
   } catch (e) { setStatus(""); showError(e.message); }
   loadOrders(true);
+}
+
+// ---- upload an existing recording ----
+function uploadRecording(input) {
+  const file = input.files && input.files[0];
+  input.value = "";
+  if (!file) return;
+  if (file.size > 20 * 1024 * 1024) { showError("That recording is too big (max 20 MB)."); return; }
+  sendAudio(file, "recording", file.name || "recording");
+}
+
+// ---- my khata (udhaar) ----
+async function loadKhata() {
+  const box = document.getElementById("khata-card");
+  if (!customerId()) return;
+  try {
+    const { customer, entries } = await api(`/api/customers/${encodeURIComponent(customerId())}/ledger`);
+    const owe = customer.credit_balance;
+    const rows = entries.slice(0, 5).map((e) => `<div class="entry ${e.kind}"><span>${esc(e.note || (e.kind === "opening" ? "Opening balance" : "Order"))}
+        <span class="small muted">· ${esc(e.created_at.slice(0, 10))}</span></span><span class="money">${e.amount < 0 ? "−" : "+"}${rupees(Math.abs(e.amount))}</span></div>`).join("");
+    box.innerHTML = `<div class="spread"><b>📒 My khata with the shop</b><span class="owe ${owe > 0 ? "due" : ""}">${rupees(owe)}</span></div>
+      <div class="small muted" style="margin-bottom:6px">${owe > 0 ? "You owe the shop this amount." : "Nothing pending. 🙏"}</div>${rows}`;
+    box.hidden = false;
+  } catch (e) { box.hidden = true; }
 }
 
 // ---- tap to order ----
@@ -285,7 +323,10 @@ async function loadOrders(force = false) {
     const customers = await api("/api/customers");
     document.getElementById("customer").innerHTML = customers.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
   } catch (e) { showError(e.message); }
-  document.getElementById("customer").addEventListener("change", () => { heard = {}; lastHash = ""; loadOrders(true); });
+  document.getElementById("customer").addEventListener("change", () => { heard = {}; lastHash = ""; loadOrders(true); loadKhata(); });
+  document.getElementById("rec-file").addEventListener("change", (e) => uploadRecording(e.target));
+  loadKhata();
+  setInterval(loadKhata, 10000);
   const langBox = document.getElementById("lang");
   langBox.value = localStorage.getItem("bko-lang") || "";
   langBox.addEventListener("change", () => localStorage.setItem("bko-lang", langBox.value));

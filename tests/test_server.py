@@ -201,5 +201,48 @@ def test_customer_answers_question_only_on_own_order(client):
     assert mine["data"]["status"] == "new"
 
 
+def test_order_channel_is_labelled(client):
+    rec = client.post("/api/voice-order?customer_id=c_imran&channel=recording", content=b"parle",
+                      headers={"x-filename": "whatsapp.opus"}).json()["data"]
+    shop = client.post("/api/voice-order?customer_id=c_imran&channel=shop", content=b"parle").json()["data"]
+    odd = client.post("/api/voice-order?customer_id=c_imran&channel=evil", content=b"parle").json()["data"]
+    assert rec["source"] == "recording:whatsapp.opus"
+    assert shop["source"].startswith("shop-recorded:")
+    assert odd["source"].startswith("app-voice:")
+
+
+def test_khata_payment_and_history(client):
+    order = voice_order(client, "udhaar", customer="c_ramesh").json()["data"]
+    client.post(f"/api/orders/{order['id']}/accept")
+    paid = client.post("/api/customers/c_ramesh/payment", json={"amount": 100, "note": "UPI"}).json()["data"]
+    assert paid["credit_balance"] == 450 + 56 - 100
+    entries = client.get("/api/customers/c_ramesh/ledger").json()["data"]["entries"]
+    assert entries[0]["kind"] == "payment" and "UPI" in entries[0]["note"]
+    assert client.post("/api/customers/c_ramesh/payment", json={"amount": -1}).status_code == 422
+    assert client.get("/api/customers/ghost/ledger").status_code == 404
+
+
+def test_demo_rate_limit_blocks_after_cap(tmp_path):
+    from server import RateLimiter
+    data = tmp_path / "data"
+    data.mkdir()
+    for name in ("rate_list.json", "customers.json"):
+        shutil.copy(DATA / name, data / name)
+    limited = TestClient(create_app(data, transcribe=fake_transcribe, parse=fake_parse, speak=fake_speak,
+                                    limiter=RateLimiter(per_ip_hour=2, per_day=100)))
+    codes = [limited.post("/api/voice-order?customer_id=c_imran", content=b"parle").status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+    assert limited.get("/api/orders").status_code == 200  # reading is never limited
+
+
+def test_rate_limiter_windows():
+    from server import RateLimiter
+    limiter = RateLimiter(per_ip_hour=1, per_day=2)
+    assert limiter.allow("a", now=0) and not limiter.allow("a", now=10)
+    assert limiter.allow("a", now=3_700)          # next hour
+    assert not limiter.allow("b", now=3_800)      # daily total of 2 used
+    assert limiter.allow("b", now=90_000)         # next day
+
+
 def test_missing_order_is_404(client):
     assert client.post("/api/orders/999/accept").status_code == 404

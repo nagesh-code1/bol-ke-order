@@ -1,0 +1,21 @@
+# One-click deploy on Render (free plan): Dashboard -> New -> Blueprint -> pick this repo.
+# You paste NVIDIA_API_KEY and GROQ_API_KEY yourself when Render asks (never commit keys).
+services:
+  - type: web
+    name: bol-ke-order
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-deploy.txt
+    startCommand: python server.py
+    healthCheckPath: /api/summary
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: HOST
+        value: 0.0.0.0
+      - key: BKO_DEMO          # public demo: per-visitor and daily limits on AI/voice calls
+        value: "1"
+      - key: NVIDIA_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false

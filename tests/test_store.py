@@ -114,6 +114,27 @@ def test_packing_ticks_are_saved(store):
         store.set_packed(order["id"], 9, True)
 
 
+def test_payment_reduces_balance_and_shows_in_history(store):
+    order = store.add_order("c_ramesh", slip(total=101, credit=True), source="a.ogg")
+    store.accept(order["id"])
+    store.record_payment("c_ramesh", 200, "Cash")
+    assert store.get_customer("c_ramesh")["credit_balance"] == 450 + 101 - 200
+    history = store.ledger("c_ramesh")
+    assert [round(e["amount"]) for e in history] == [-200, 101, 450]  # newest first
+    assert history[0]["kind"] == "payment" and history[1]["kind"] == "credit" and history[2]["kind"] == "opening"
+
+
+@pytest.mark.parametrize("amount", [0, -5, 1_000_001])
+def test_bad_payment_amount_rejected(store, amount):
+    with pytest.raises(ValueError):
+        store.record_payment("c_ramesh", amount)
+
+
+def test_payment_for_unknown_customer_rejected(store):
+    with pytest.raises(KeyError):
+        store.record_payment("ghost", 10)
+
+
 def test_get_missing_order_raises(store):
     with pytest.raises(KeyError):
         store.get_order(999)

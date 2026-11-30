@@ -144,6 +144,31 @@ class Store:
                        (reply_text, reply_audio, order_id))
         return self.get_order(order_id)
 
+    # ---- khata (udhaar ledger) ------------------------------------------------
+    def record_payment(self, customer_id: str, amount: float, note: str = "") -> dict:
+        """The customer paid back some udhaar: a negative ledger entry. Returns the updated customer."""
+        if not 0 < amount <= 1_000_000:
+            raise ValueError("Payment must be between ₹1 and ₹10,00,000")
+        if self.get_customer(customer_id) is None:
+            raise KeyError(f"Unknown customer {customer_id}")
+        label = "Payment received" + (f" ({note.strip()[:60]})" if note.strip() else "")
+        with self._lock, self._connect() as db:
+            db.execute("INSERT INTO ledger (customer_id, order_id, amount, note, created_at) VALUES (?, NULL, ?, ?, ?)",
+                       (customer_id, -float(amount), label, _now()))
+        return self.get_customer(customer_id)
+
+    def ledger(self, customer_id: str, limit: int = 100) -> list[dict]:
+        """Every udhaar entry for one customer, newest first: opening balance, credit orders, payments."""
+        with self._connect() as db:
+            rows = db.execute("SELECT * FROM ledger WHERE customer_id = ? ORDER BY id DESC LIMIT ?",
+                              (customer_id, limit)).fetchall()
+        def kind(row: sqlite3.Row) -> str:
+            if row["amount"] < 0:
+                return "payment"
+            return "credit" if row["order_id"] is not None else "opening"
+        return [{"id": r["id"], "order_id": r["order_id"], "amount": round(r["amount"], 2), "note": r["note"],
+                 "created_at": r["created_at"], "kind": kind(r)} for r in rows]
+
     def set_packed(self, order_id: int, index: int, done: bool) -> dict:
         order = self.get_order(order_id)
         if not 0 <= index < len(order["slip"]["lines"]):

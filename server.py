@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import threading
+import time
 from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
@@ -109,6 +112,41 @@ def photo_kind(data: bytes) -> str | None:
     return None
 
 
+class Payment(BaseModel):
+    amount: float = Field(gt=0, le=1_000_000)
+    note: str = Field(default="", max_length=60)
+
+
+# Where an order came from, shown as a label on the shop dashboard.
+CHANNELS = {"app": "app-voice", "recording": "recording", "shop": "shop-recorded"}
+
+# Public demo protection: limits on the calls that spend AI / speech / voice quota.
+DEMO_HOURLY_PER_IP = int(os.environ.get("BKO_HOURLY_LIMIT", "40"))
+DEMO_DAILY_TOTAL = int(os.environ.get("BKO_DAILY_LIMIT", "600"))
+
+
+class RateLimiter:
+    """Per-IP hourly + global daily caps, in memory (good enough for one demo server)."""
+
+    def __init__(self, per_ip_hour: int, per_day: int) -> None:
+        self.per_ip_hour, self.per_day = per_ip_hour, per_day
+        self._hits: dict[str, list[float]] = {}
+        self._day: list[float] = []
+        self._lock = threading.Lock()
+
+    def allow(self, ip: str, now: float | None = None) -> bool:
+        now = time.time() if now is None else now
+        with self._lock:
+            self._day = [t for t in self._day if now - t < 86_400]
+            recent = [t for t in self._hits.get(ip, []) if now - t < 3_600]
+            if len(recent) >= self.per_ip_hour or len(self._day) >= self.per_day:
+                self._hits[ip] = recent
+                return False
+            self._hits[ip] = [*recent, now]
+            self._day = [*self._day, now]
+            return True
+
+
 SPEECH_LANGUAGES = {"hi", "en", "ta", "kn", "te", "mr", "bn", "gu", "ml", "pa", "ur"}
 
 
@@ -116,8 +154,15 @@ def ok(data) -> dict:
     return {"ok": True, "data": data, "error": None}
 
 
+def client_ip(request: Request) -> str:
+    """Behind a cloud proxy the real visitor is the first X-Forwarded-For entry (only used for demo limits)."""
+    forwarded = request.headers.get("x-forwarded-for", "")
+    return forwarded.split(",")[0].strip() or (request.client.host if request.client else "unknown")
+
+
 def create_app(data_dir: Path = ROOT / "data", transcribe: Callable = ears.transcribe,
-               parse: Callable = brain.parse_order, speak: Callable = mouth.speak) -> FastAPI:
+               parse: Callable = brain.parse_order, speak: Callable = mouth.speak,
+               limiter: RateLimiter | None = None) -> FastAPI:
     rate_list = data_dir / "rate_list.json"
     shop = {"catalog": Catalog.load(rate_list)}  # replaced (never mutated) when the owner adds an item
     store = Store(data_dir / "shop.db")
@@ -137,6 +182,11 @@ def create_app(data_dir: Path = ROOT / "data", transcribe: Callable = ears.trans
         field = ".".join(str(p) for p in first.get("loc", [])[1:]) or "input"
         return JSONResponse(status_code=422, content={"ok": False, "data": None,
                                                       "error": f"Check {field}: {first.get('msg', 'invalid value')}"})
+
+    def spend(request: Request) -> None:
+        """Count one AI/voice call against the demo limits (no-op when no limiter is set)."""
+        if limiter is not None and not limiter.allow(client_ip(request)):
+            raise HTTPException(429, "Demo limit reached: please try again in a little while")
 
     def customer_or_404(customer_id: str) -> dict:
         customer = store.get_customer(customer_id)
@@ -214,8 +264,22 @@ def create_app(data_dir: Path = ROOT / "data", transcribe: Callable = ears.trans
     def get_summary():
         return ok(store.day_summary())
 
+    @app.get("/api/customers/{customer_id}/ledger")
+    def customer_ledger(customer_id: str):
+        customer = customer_or_404(customer_id)
+        return ok({"customer": customer, "entries": store.ledger(customer_id)})
+
+    @app.post("/api/customers/{customer_id}/payment")
+    def customer_payment(customer_id: str, body: Payment):
+        customer_or_404(customer_id)
+        try:
+            return ok(store.record_payment(customer_id, body.amount, body.note))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
     @app.post("/api/summary/speak")
-    async def speak_summary(body: SummaryVoice):
+    async def speak_summary(body: SummaryVoice, request: Request):
+        spend(request)
         language = body.language if body.language in mouth.SUMMARY else "hi"
         out = [item.name for item in shop["catalog"].items if not item.in_stock]
         text = mouth.summary_text(store.day_summary(), out, language)
@@ -251,6 +315,7 @@ def create_app(data_dir: Path = ROOT / "data", transcribe: Callable = ears.trans
     async def upload_photo(item_id: str, request: Request):
         if not ITEM_ID.match(item_id) or shop["catalog"].get(item_id) is None:
             raise HTTPException(404, "No such item")
+        spend(request)
         data = await request.body()
         if not data:
             raise HTTPException(400, "No photo received")
@@ -307,21 +372,24 @@ def create_app(data_dir: Path = ROOT / "data", transcribe: Callable = ears.trans
 
     # ---- creating orders ---------------------------------------------------
     @app.post("/api/voice-order")
-    async def voice_order(request: Request, customer_id: str, lang: str | None = None):
+    async def voice_order(request: Request, customer_id: str, lang: str | None = None, channel: str = "app"):
         customer = customer_or_404(customer_id)
         if lang is not None and lang not in SPEECH_LANGUAGES:
             lang = None  # "auto" or anything unexpected: let the speech engine detect it
         audio = await request.body()
         if not audio:
             raise HTTPException(400, "No audio received")
+        spend(request)
         filename = re.sub(r"[^\w.\-]", "_", request.headers.get("x-filename", "note.webm"))[:60]
+        source = f"{CHANNELS.get(channel, CHANNELS['app'])}:{filename}"
         result = await run_in_threadpool(process_note, audio, filename, shop["catalog"], customer,
                                          transcribe, parse, lang)
-        return ok(save(result, customer_id, filename))
+        return ok(save(result, customer_id, source))
 
     @app.post("/api/text-order")
-    async def text_order(body: TextOrder):
+    async def text_order(body: TextOrder, request: Request):
         customer = customer_or_404(body.customer_id)
+        spend(request)
         result = await run_in_threadpool(process_text, body.text, shop["catalog"], customer, parse)
         return ok(save(result, body.customer_id, "typed"))
 
@@ -358,15 +426,17 @@ def create_app(data_dir: Path = ROOT / "data", transcribe: Callable = ears.trans
             raise HTTPException(400, str(exc)) from None
 
     @app.post("/api/orders/{order_id}/ask")
-    async def ask_customer(order_id: int):
+    async def ask_customer(order_id: int, request: Request):
         order = order_or_404(order_id)
         if not order["slip"]["needs_owner"]:
             raise HTTPException(409, "Nothing to ask on this order")
+        spend(request)
         return ok(await send_reply(order))
 
     @app.post("/api/orders/{order_id}/accept")
-    async def accept(order_id: int):
+    async def accept(order_id: int, request: Request):
         order_or_404(order_id)
+        spend(request)
         try:
             order = store.accept(order_id)
         except ValueError as exc:
@@ -395,4 +465,8 @@ if __name__ == "__main__":
     import uvicorn
 
     logging.basicConfig(level=logging.INFO)
-    uvicorn.run(create_app(), host="127.0.0.1", port=PORT)
+    # Local: 127.0.0.1:8790. Cloud (Render etc.): HOST=0.0.0.0, PORT from the platform, BKO_DEMO=1 for limits.
+    demo = os.environ.get("BKO_DEMO") == "1"
+    app_ = create_app(limiter=RateLimiter(DEMO_HOURLY_PER_IP, DEMO_DAILY_TOTAL) if demo else None)
+    uvicorn.run(app_, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", PORT)),
+                proxy_headers=True)

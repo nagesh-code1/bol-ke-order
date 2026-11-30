@@ -7,18 +7,37 @@ digital khata automatically.
 
 Built for the Scaler × Wispr Flow hackathon "India Runs on Voice" (Small business track).
 
+🌐 **Live demo:** LIVE_DEMO_LINK_PENDING
+
 📄 **Showcase:** [features, expected vs achieved results, measured numbers and bugs fixed](docs/Bol_Ke_Order_Features_Expected_vs_Achieved.pdf) (PDF, 6 pages).
 
 ## What it does
 
+**Orders from every channel land in one dashboard**, each labelled with where it came from:
+📱 app voice · 📁 uploaded recording · 🏪 shop-recorded (counter or phone call) · 👆 photo taps · ⌨️ typed.
+
 | For the customer (`/order`) | For the shop owner (`/`) |
 |---|---|
 | Tap the mic and speak the order, with a language picker | Order slips with items, prices, total, delivery time and credit |
+| **Upload an existing voice recording** (e.g. a WhatsApp voice note) | **Take an order at the counter or on a call**: speak it, or upload a recording |
 | Or tap items from a photo grid with − / + and a cart | Answer questions, approve swaps, or **Add & use** an unlisted item |
 | Answer the shop's question by tapping a photo ("Fortune or Saffola?") | Accept & reply: a voice reply in the customer's language |
 | "Same as my usual list" | Packing checklist (saved), Packed → Delivered |
-| Hears the shop's reply | Khata (who owes what), Stock & prices, 📷 item photos |
-| | 🔊 Spoken daily summary (Hindi, Kannada, English) |
+| **My khata**: balance and recent entries | **Digital khata**: balances, **record payments**, full history per customer |
+| Hears the shop's reply | Stock & prices, 📷 item photos, 🔊 spoken daily summary (Hindi, Kannada, English) |
+
+Recordings are only processed when the user uploads them; nothing listens to or records calls in the background.
+
+### Live demo notes
+
+The public demo runs on Render's free plan with demo customers and a demo rate list. It sleeps when idle, so
+the first visit can take about a minute to wake up. Each visitor can make a limited number of AI/voice requests
+per hour, and the demo data resets whenever the server restarts.
+
+### Planned
+
+- An AI phone line customers can call (needs a paid business phone number)
+- WhatsApp Business connection, login for multiple shops, udhaar payment reminders
 
 Plus a landing page at `/welcome`. Both apps install on a phone as a home-screen app (PWA).
 
