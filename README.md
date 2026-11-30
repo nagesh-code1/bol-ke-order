@@ -7,8 +7,13 @@ digital khata automatically.
 
 Built for the Scaler × Wispr Flow hackathon "India Runs on Voice" (Small business track).
 
-🌐 **Live demo:** coming soon. Until then, run it locally (see [Run it](#run-it)) or deploy your own copy in one click
-with the included [`render.yaml`](render.yaml) (Render → New → Blueprint → this repo).
+🌐 **Live demo:** https://bol-ke-order-9vwk.onrender.com
+- 🏪 Shop dashboard: https://bol-ke-order-9vwk.onrender.com/
+- 📱 Customer app: https://bol-ke-order-9vwk.onrender.com/order (tap the mic, upload a recording, or tap items)
+- 🌐 Landing page: https://bol-ke-order-9vwk.onrender.com/welcome
+
+> Free hosting: if nobody has used it for a while, the first page load can take about a minute to wake up.
+> Open the customer app and the shop dashboard side by side to see an order go from voice to approval.
 
 📄 **Showcase:** [features, expected vs achieved results, measured numbers and bugs fixed](docs/Bol_Ke_Order_Features_Expected_vs_Achieved.pdf) (PDF, 6 pages).
 
