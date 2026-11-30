@@ -7,7 +7,8 @@ digital khata automatically.
 
 Built for the Scaler × Wispr Flow hackathon "India Runs on Voice" (Small business track).
 
-🌐 **Live demo:** LIVE_DEMO_LINK_PENDING
+🌐 **Live demo:** coming soon. Until then, run it locally (see [Run it](#run-it)) or deploy your own copy in one click
+with the included [`render.yaml`](render.yaml) (Render → New → Blueprint → this repo).
 
 📄 **Showcase:** [features, expected vs achieved results, measured numbers and bugs fixed](docs/Bol_Ke_Order_Features_Expected_vs_Achieved.pdf) (PDF, 6 pages).
 
