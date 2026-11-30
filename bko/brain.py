@@ -164,8 +164,48 @@ def ask_nvidia(prompt: str, timeout: int = CALL_TIMEOUT, budget: int = TOTAL_BUD
     raise RuntimeError("; ".join(errors))
 
 
+GROQ_URL = "https://api.groq.com/openai/v1"
+# gpt-oss-120b read Hinglish and Kannada test orders correctly in ~2.3 s on 2026-11-30.
+GROQ_MODELS = ("openai/gpt-oss-120b",)
+
+
+def ask_groq(prompt: str, timeout: int = CALL_TIMEOUT) -> str:
+    """Same job on Groq's free API, so one Groq key is enough to run the whole app."""
+    from openai import OpenAI
+
+    from bko.ears import _groq_key  # GROQ_API_KEY, or Ultron's settings locally
+
+    client = OpenAI(api_key=_groq_key(), base_url=GROQ_URL, max_retries=0, timeout=timeout)
+    errors = []
+    for model in GROQ_MODELS:
+        try:
+            reply = client.chat.completions.create(model=model, temperature=0.1, max_tokens=900,
+                                                   messages=[{"role": "user", "content": prompt}])
+            content = reply.choices[0].message.content or ""
+            if content.strip():
+                return content
+            errors.append(f"{model}: empty reply")
+        except Exception as exc:
+            errors.append(f"{model}: {type(exc).__name__}: {str(exc)[:120]}")
+    raise RuntimeError("; ".join(errors))
+
+
+def ask_any(prompt: str, nvidia: Callable[[str], str] | None = None,
+            groq: Callable[[str], str] | None = None, has_nvidia: Callable[[], bool] | None = None) -> str:
+    """NVIDIA when a key exists; Groq when it doesn't or when NVIDIA fails."""
+    nvidia = nvidia or ask_nvidia
+    groq = groq or ask_groq
+    has_nvidia = has_nvidia or (lambda: bool(_nvidia_keys()))
+    if has_nvidia():
+        try:
+            return nvidia(prompt)
+        except Exception as exc:
+            log.warning("NVIDIA brain failed, trying Groq: %s", exc)
+    return groq(prompt)
+
+
 def parse_order(transcript: str, item_names: list[str],
-                ask: Callable[[str], str] = ask_nvidia) -> dict:
+                ask: Callable[[str], str] = ask_any) -> dict:
     if not transcript.strip():
         return {"ok": False, "error": "Empty voice note", "parsed": None}
     try:

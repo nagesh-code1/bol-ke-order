@@ -63,7 +63,9 @@ python server.py            # http://127.0.0.1:8790
 - Customer page: http://127.0.0.1:8790/order
 - Landing page: http://127.0.0.1:8790/welcome
 
-On Windows PowerShell use `$env:NVIDIA_API_KEY="..."`. Without a Groq key, speech falls back to offline
+**One free Groq key is enough:** it runs both speech-to-text and order reading (`openai/gpt-oss-120b`).
+With an NVIDIA key too, NVIDIA Nemotron reads orders first and Groq is the backup.
+On Windows PowerShell use `$env:GROQ_API_KEY="..."`. Without a Groq key, speech falls back to offline
 faster-whisper (`small` model, which must already be downloaded). The microphone and the phone install
 need HTTPS (or localhost).
 

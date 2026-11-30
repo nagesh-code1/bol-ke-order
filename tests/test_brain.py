@@ -80,6 +80,24 @@ def test_groq_key_comes_from_environment_first(monkeypatch):
     assert _groq_key() == "gk"
 
 
+def test_groq_used_when_there_is_no_nvidia_key():
+    from bko.brain import ask_any
+    calls = []
+    reply = ask_any("p", nvidia=lambda p: calls.append("nv") or "NV", groq=lambda p: calls.append("gq") or "GQ",
+                    has_nvidia=lambda: False)
+    assert reply == "GQ" and calls == ["gq"]
+
+
+def test_nvidia_first_and_groq_on_failure():
+    from bko.brain import ask_any
+
+    def broken(prompt):
+        raise RuntimeError("timeout")
+
+    assert ask_any("p", nvidia=lambda p: "NV", groq=lambda p: "GQ", has_nvidia=lambda: True) == "NV"
+    assert ask_any("p", nvidia=broken, groq=lambda p: "GQ", has_nvidia=lambda: True) == "GQ"
+
+
 def test_empty_transcript_is_rejected_without_calling_brain():
     ask, calls = fake_ask("{}")
     result = parse_order("   ", ["Sugar"], ask=ask)
